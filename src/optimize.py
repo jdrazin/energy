@@ -219,6 +219,7 @@ while i < number_slots:
     sumX += x_element
     X.append(x_element)
     i+= 1
+firstGuess = X
 
 # get cpu time
 import time
@@ -277,6 +278,7 @@ output = { # output result as json
     "evaluations": result.nfev,
     "status": result.status,
     "message": result.message,
+    "first_guess_charge_kws": firstGuess,
     "optimum_charge_kws": result.x.tolist(),
     "energyCostGuess": energyCostGuess,
     "energyCostSolution": result.fun

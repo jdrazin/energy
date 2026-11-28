@@ -22,7 +22,7 @@ const   ENABLED                                 = true,
         DEBUG_ECHO_SOLUTION_TO_CONSOLE          = true,             // display optimisation console
         ARGS                                    = ['CRON' => 1],
         INITIALISE_ON_EXCEPTION                 = false,
-        GIVENERGY_ENABLE                        = false;
+        GIVENERGY_ENABLE                        = true;
 
 if (ENABLED) {
     try {

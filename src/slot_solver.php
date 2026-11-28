@@ -41,14 +41,15 @@ ini_set('mysql.connect_timeout', '36000');
 ini_set('max_execution_time', '36000');
 ini_set('mysql.connect_timeout','36000');
 
-const ENABLED                        = true,
-      DEBUG                          = false,  // disable cron and semaphore single thread control
-      DEBUG_MINIMISER                = false,
-      DEBUG_MINIMISER_USE_FAIL       = false, // otherwise use last OK
-      ARGS                           = ['CRON' => 1],
-      INITIALISE_ON_EXCEPTION        = false,
-      ACTIVE_TARIFF_COMBINATION_ONLY = false,
-      EMAIL_ON_ERROR                 = true;
+const ENABLED                               = true,                                // execute if enabled
+      DEBUG                                 = false,                                // debug: disables cron and semaphore single thread control
+      DEBUG_MINIMISER                       = false,                               // limits debugging to optimiser
+      DEBUG_OPTIMISATION_COMMAND_NAME       = '2026-11-28T010135Z',                // use if not empty
+      DEBUG_ECHO_SOLUTION_TO_CONSOLE        = true,                                // display optimisation console
+      ARGS                                  = ['CRON' => 1],
+      INITIALISE_ON_EXCEPTION               = false,
+      ACTIVE_TARIFF_COMBINATION_ONLY        = false,                               // limit optimisation to active tariff
+      EMAIL_ON_ERROR                        = true;                                // sends e-mail on error when not in debug
 
 if (ENABLED) {
     try {

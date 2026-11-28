@@ -8,22 +8,16 @@ use Exception;
 class EnergyCost extends Root
 {
     const bool      RE_OPTIMISE_FIRST_SLOT_SLICE                    = true;
-
     const int       OPTIMIZE_UNCONSTRAINED                          = 0,
                     OPTIMIZE_CONSTRAINED                            = 1,
                     FIRST_GUESS_HOURS_AHEAD                         = 5,
                     FIRST_GUESS_CHARGE_MAX_QUANTISATION             = 2;  // i.e. 0, 1, 2
-
     const float     INFINITE_COST_GBP                               = 1E9,
                     ABS_ECO_GRID_THRESHOLD_KW                       = 0.5,
                     RE_OPTIMISE_CHARGE_DELTA_KW                     = 0.02,
                     FIRST_GUESS_ACTIVATION_MULTIPLIER               = 5.0;
-
-    const string    FOLDER_OPTIMISATION_LOG        = 'optimisation_',
-                    PYTHON_OPTIMIZER_SCRIPT_BASE   = 'python3 /var/www/html/energy/src/',
+    const string    PYTHON_OPTIMIZER_SCRIPT_BASE   = 'python3 /var/www/html/energy/src/',
                     PYTHON_OPTIMIZER               = 'optimize.py';
-
-    // setup parameters
     public    float $solarGenerationLimitKw,
                     $batteryCapacityKwh,
                     $batteryOneWayEfficiency,
@@ -45,7 +39,6 @@ class EnergyCost extends Root
                     $exportLimitKw,
                     $batteryWearEnergyNormalisationCoefficient,
                     $batteryWearPowerNormalisationCoefficient;
-
     private array   $problem,
                     $load_house_kws,        // house load, excluding EV
                     $solar_gross_kws,       // gross solar generation, excludes dynamic grid power clipping
@@ -57,11 +50,12 @@ class EnergyCost extends Root
                     $slots_db,
                     $slices_db,
                     $permutation;
-
     private ?array $parameters;
-
     public string   $string;
-    private int     $number_slots_slices, $number_slots_first_guess, $optimizer;
+    private int     $number_slots_slices,
+                    $number_slices_per_slot,
+                    $number_slots_first_guess,
+                    $optimizer;
 
     /**
      * @throws Exception
@@ -136,7 +130,7 @@ class EnergyCost extends Root
                                           ];
         }
         else { // instantiate from config
-            $this->solarGenerationLimitKw                   = (float) $this->config['solar_pv']['inverter']['power_threshold_kw'];
+            $this->solarGenerationLimitKw                   = (float) $this->config['solar_pv']['generation_limit_kw'];
             $this->batteryCapacityKwh                       = (float) $this->config['battery']['initial_raw_capacity_kwh'];
             $this->batteryOneWayEfficiency                  = sqrt(($this->config['battery']['round_trip_efficiency_percent'] ?? 100.0)/100.0);
 
@@ -158,8 +152,6 @@ class EnergyCost extends Root
 
             $this->importLimitKw                            = (float) $this->config['energy']['grid']['import']['limit_kw'];
             $this->exportLimitKw                            = (float) $this->config['energy']['grid']['export']['limit_kw'];
-
-            $this->batteryEnergyInitialKwh                  = (float) $batteryLevelInitialKwh;
         }
     }
 
@@ -333,7 +325,7 @@ class EnergyCost extends Root
         //
         // get charge permutation with minimum cost for first guess
         //
-        $this->number_slots_first_guess = round(self::FIRST_GUESS_HOURS_AHEAD / $this->problem['slotSliceDurationHour']);
+        $this->number_slots_first_guess = 60 * self::FIRST_GUESS_HOURS_AHEAD / Slot::DURATION_MINUTES;
         $this->permutation = [];
         for ($slot = 0; $slot < $this->number_slots_first_guess; $slot++) {
             $this->permutation[$slot] = 0;
@@ -407,15 +399,8 @@ class EnergyCost extends Root
             }
             $command = $this->optimisation_scipy_command_from_problem($this->problem['first_guess_charge_kws'] = $first_guess_charge_kws); // make optimize command line using parameters and first guesses
         }
-        else { // use debug JSON and make slot arrays as necessary
-           $suffix                 = DEBUG_MINIMISER_USE_FAIL ? 'fail' : 'last_ok';
-           $pathname_problem       = self::PATH_PROJECT . self::FOLDER_DEBUG  . 'problem_' . $this->parameters['type'] . '_' . $suffix . '.json';
-           $this->problem          = json_decode(file_get_contents($pathname_problem, true), true);
-           $this->load_house_kws   = $this->problem['load_house_kws'];                    // get total house load from problem
-           $this->solar_gross_kws  = $this->problem['solar_gross_kws'];                   // get solar forecast (excludes grid clipping) from problem
-           $first_guess_charge_kws = $this->problem['first_guess_charge_kws'];            // first guess
-           $pathname_command       = self::PATH_PROJECT . self::FOLDER_DEBUG . 'command_' . $this->parameters['type'] . '_' . $suffix . '.txt';
-           $command                = file_get_contents($pathname_command, true);
+        else { // get DEBUG optimisation command
+           $command = file_get_contents( self::PATH_PROJECT . self::FOLDER_DEBUG . DEBUG_OPTIMISATION_COMMAND_NAME . '.cmd', true);
         }
         if (!$command) {
             $message_slot_fine_adjust = $this->errMsg(__CLASS__, __FUNCTION__, __LINE__, 'No command!');
@@ -432,28 +417,40 @@ class EnergyCost extends Root
             $this->logDb('MESSAGE', $message_slot_fine_adjust, null, 'FATAL');
             throw new Exception($message_slot_fine_adjust);
         }
-        $filename = Root::PATH_PROJECT . (DEBUG_MINIMISER ? self::FOLDER_DEBUG : Root::FOLDER_TEST) . self::FOLDER_OPTIMISATION_LOG . $this->parameters['type'] . (isset($this->tariff_combination['id']) ? '_' . $this->tariff_combination['id'] : '') . '.log';
-        if (!file_put_contents($filename, $command . PHP_EOL . 'Solution >>>' . PHP_EOL . $output)) { // log output
-            $message_slot_fine_adjust = $this->errMsg(__CLASS__, __FUNCTION__, __LINE__, 'Could not log command to: ' . $filename);
-            $this->logDb('MESSAGE', $message_slot_fine_adjust, null, 'FATAL');
-            throw new Exception($message_slot_fine_adjust);
+        if (DEBUG && DEBUG_ECHO_SOLUTION_TO_CONSOLE) {
+            echo 'Site: ' . $this->config['site'] . ' (Server: ' . $this->config['server'] . ')' . PHP_EOL . $command . PHP_EOL . 'Solution (UTC ' . gmdate('Y-m-d H:i:s') . ') >>>' . PHP_EOL . $output;
         }
         $this->costs = [];
-        $this->costs['raw'] = $this->costCLI($command, $first_guess_charge_kws);
+        $this->costs['raw'] = $this->costCLI($command, $result['first_guess_charge_kws']);
         $energyCostGuess    = $result['energyCostGuess']    ?? null;    // cost, first guess
         $energyCostSolution = $result['energyCostSolution'] ?? null;    // cost, solution
         $optimum_charge_kws = $result['optimum_charge_kws'] ?? null;    // solution charge rates
         $converged          = $result['converged']          ?? false;   // has solution converged?
         $use_solution       = !is_null($optimum_charge_kws) && ($converged || ((!is_null($energyCostGuess) && !is_null($energyCostSolution)) && ($energyCostSolution < $energyCostGuess)));
-        if (!$converged) { // write out problem and log warning if not converged
-            $this->write_problem_command($command, 'fail');
+        if (!$converged) { // log command if not converged
+            $this->write_optimisation_command($command, 'fail');
             $message_slot_fine_adjust  = $this->errMsg(__CLASS__, __FUNCTION__, null, $this->parameters['type'] . ' convergence failure (') . ($use_solution ? '' : 'not ') . 'usable): see failed problem and command';
             $this->logDb('MESSAGE', $message_slot_fine_adjust, $command . PHP_EOL . $output . PHP_EOL, 'WARNING');
         }
         else {
-            $this->write_problem_command($command, 'last_ok');
+            $this->write_optimisation_command($command, 'last_ok');
         }
-        if (!DEBUG_MINIMISER) {      // use solution if non-null and has converged or is better than first guess
+        if (DEBUG_MINIMISER) {  // manually  elements to check minimum cost solution
+            $this->debug = true;
+            //                              0       1       2       3       4       5       6       7       8
+            //$optimum_charge_override_kws = [0.0,  -5.65,  0.00,   0.00,   0.00,   0.00,   0.518,  0.00,   0.00];
+            foreach ($optimum_charge_kws as $slot => $charge_kw) {
+                $optimum_charge_override_kws[$slot] = $optimum_charge_override_kws[$slot] ?? $charge_kw;
+            }
+            $cost_override =  $this->costCLI($command, $optimum_charge_override_kws);
+            $text = 'Override cost: ';
+            foreach ($cost_override as $name => $value) {
+                $text .= $name . '=' . $value . ', ';
+            }
+            echo trim($text, ', ') . PHP_EOL;
+            return [];
+        }
+        else { // use solution if non-null and has converged or is better than first guess
             if (!$use_solution && ($this->parameters['type'] == 'slots')) {  // halt if no slot solution
                 throw new Exception('No slot solution');
             }
@@ -480,9 +477,9 @@ class EnergyCost extends Root
                 }
                 $optimum_charge_kws[0] = $charge_first_slot_optimum_kw;
             }
-            $this->costs['optimised']   = $this->costCLI($command, $optimum_charge_kws);       // calculate php optimised cost elements using CLI command
-            $this->costs['gbp_per_day'] = $this->problem['import_gbp_per_days'] + $this->problem['export_gbp_per_days'];
             if (DEBUG) {
+                $this->costs['optimised']   = $this->costCLI($command, $optimum_charge_kws);       // calculate php optimised cost elements using CLI command
+                $this->costs['gbp_per_day'] = $this->problem['import_gbp_per_days'] + $this->problem['export_gbp_per_days'];
                 echo ucfirst(ltrim(($converged ? '' : 'NOT ') . 'converged, ' . ($use_solution ? '' : 'NOT ') . 'usable'                              . PHP_EOL));
                 $indent = '   ';
                 echo 'Total costs: '                                                                                                                       . PHP_EOL;
@@ -517,34 +514,20 @@ class EnergyCost extends Root
                 }
             }
         }
-        else {
-                echo PHP_EOL;
-                echo 'grid_kw        raw,   optimised' . PHP_EOL;
-                foreach ($this->grid_kws as $k => $v) {
-                    echo sprintf("%5.1f", (float)$k/2.0) . ':             ' . round($this->grid_kws[$k], 3) . ', ' . round($optimum_charge_kws[$k], 3) . PHP_EOL;
-                }
-                return [];
-        }
     }
-
     /**
      * @throws Exception
      */
-    private function write_problem_command($command, $suffix): void // writes problem and python optimiser command to files
+    private function write_optimisation_command($command, $suffix): void // writes problem and python optimiser command to files
     {
-        $pathname_problem = self::PATH_PROJECT . self::FOLDER_DEBUG  . 'problem_' . $this->parameters['type'] . '_' . $suffix . '.json';
-        if (!($json_problem = json_encode($this->problem, JSON_PRETTY_PRINT)) || !file_put_contents($pathname_problem, $json_problem)) {
-            $message = $this->errMsg(__CLASS__, __FUNCTION__, __LINE__, 'Could not write json problem parameters');
-            $this->logDb('MESSAGE', $message, null, 'FATAL');
-            throw new Exception($message);
-        }
-        if (!file_put_contents(self::PATH_PROJECT . self::FOLDER_DEBUG  . 'command_' . $this->parameters['type'] . '_' . $suffix . '.txt', $command)) {
-            $message = $this->errMsg(__CLASS__, __FUNCTION__, __LINE__, 'Could not write command');
+        $folder = self::PATH_PROJECT . self::FOLDER_DEBUG;
+        $name   = $this->parameters['type'] . '_' . $suffix;
+        if (!file_put_contents($folder  . $name . '.cmd', $command)) {
+            $message = $this->errMsg(__CLASS__, __FUNCTION__, __LINE__, 'Could not write optimisation command');
             $this->logDb('MESSAGE', $message, null, 'FATAL');
             throw new Exception($message);
         }
     }
-
     /**
      * @throws Exception
      */

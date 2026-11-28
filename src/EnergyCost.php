@@ -418,7 +418,7 @@ class EnergyCost extends Root
             throw new Exception($message_slot_fine_adjust);
         }
         if (DEBUG && DEBUG_ECHO_SOLUTION_TO_CONSOLE) {
-            echo 'Site: ' . $this->config['site'] . ' (Server: ' . $this->config['server'] . ')' . PHP_EOL . $command . PHP_EOL . 'Solution (UTC ' . gmdate('Y-m-d H:i:s') . ') >>>' . PHP_EOL . $output;
+            echo 'Site: ' . ($this->config['site'] ?? '') . ' (Server: ' . ($this->config['server'] ?? '') . ')' . PHP_EOL . $command . PHP_EOL . 'Solution (UTC ' . gmdate('Y-m-d H:i:s') . ') >>>' . PHP_EOL . $output;
         }
         $this->costs = [];
         $this->costs['raw'] = $this->costCLI($command, $result['first_guess_charge_kws']);

@@ -477,9 +477,10 @@ class EnergyCost extends Root
                 }
                 $optimum_charge_kws[0] = $charge_first_slot_optimum_kw;
             }
+            // calculate php optimised cost elements using CLI command
+            $this->costs['optimised']   = $this->costCLI($command, $optimum_charge_kws);
+            $this->costs['gbp_per_day'] = $this->problem['import_gbp_per_days'] + $this->problem['export_gbp_per_days'];
             if (DEBUG) {
-                $this->costs['optimised']   = $this->costCLI($command, $optimum_charge_kws);       // calculate php optimised cost elements using CLI command
-                $this->costs['gbp_per_day'] = $this->problem['import_gbp_per_days'] + $this->problem['export_gbp_per_days'];
                 echo ucfirst(ltrim(($converged ? '' : 'NOT ') . 'converged, ' . ($use_solution ? '' : 'NOT ') . 'usable'                              . PHP_EOL));
                 $indent = '   ';
                 echo 'Total costs: '                                                                                                                       . PHP_EOL;
@@ -498,7 +499,7 @@ class EnergyCost extends Root
                 case 'slots': { // insert for each slot: grid and battery discharge energies (kWh)
                     $this->insertOptimumChargeGridKw($optimum_charge_kws);
                     $slot_solution = $this->slotSolution();
-                    $this->insertSlotNextDayCostEstimates();
+                    $this->insertSlotNextDayCostEstimates($this->costs);
                     if ($message_slot_fine_adjust) {
                         $this->logDb('MESSAGE', $message_slot_fine_adjust, null, 'NOTICE');
                     }
@@ -987,19 +988,19 @@ class EnergyCost extends Root
     /**
      * @throws Exception
      */
-    private function insertSlotNextDayCostEstimates(): void     {
-        $raw                   = $this->costs['raw'];
+    private function insertSlotNextDayCostEstimates($costs): void     {
+        $raw                   = $costs['raw'];
         $raw_import            = round($raw['import_gbp'], 3);
         $raw_export            = round($raw['export_gbp'], 3);
         $raw_import_kwh        = round($raw['import_kwh'], 3);
         $raw_export_kwh        = round($raw['export_kwh'], 3);
-        $optimised             = $this->costs['optimised'];
+        $optimised             = $costs['optimised'];
         $optimised_import      = round($optimised['import_gbp'], 3);
         $optimised_export      = round($optimised['export_gbp'], 3);
         $optimised_wear        = round($optimised['wear_gbp'], 3);
         $optimised_import_kwh  = round($optimised['import_kwh'], 3);
         $optimised_export_kwh  = round($optimised['export_kwh'], 3);
-        $standing              = $this->costs['gbp_per_day'];
+        $standing              = $costs['gbp_per_day'];
         $tariff_combination_id = $this->tariff_combination['id'];
         $sql = 'INSERT INTO `slot_next_day_cost_estimates` (`tariff_combination`, `standing`, `raw_import`, `raw_export`, `raw_import_kwh`, `raw_export_kwh`, `optimised_import`, `optimised_export`, `optimised_wear`, `optimised_import_kwh`, `optimised_export_kwh`)
                                                     VALUES (?,                   ?,          ?,            ?,            ?,                ?,                ?,                  ?,                  ?,                ?,                      ?                     )
